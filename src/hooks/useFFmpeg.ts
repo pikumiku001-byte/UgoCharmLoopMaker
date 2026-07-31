@@ -22,12 +22,22 @@ interface UseFFmpegResult {
   isProcessing: boolean;
   progress: number; // 0 ~ 100
   error: string | null;
+  step: number; // 現在の処理ステップ (1 ~ totalSteps)
+  totalSteps: number; // 全体のステップ数（固定値: 2）
+  statusMessage: string; // 現在の処理内容を表す文言
   processAndDownload: (
     file: File,
     sliderValues: SliderValues,
     outputFileName?: string
   ) => Promise<void>;
 }
+
+const TOTAL_STEPS = 2;
+
+/** 指定ミリ秒だけ待機する（UIの再描画を確実に挟むためのユーティリティ） */
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 
 export function useFFmpeg(): UseFFmpegResult {
   const ffmpegRef = useRef<FFmpeg | null>(null);
@@ -37,6 +47,12 @@ export function useFFmpeg(): UseFFmpegResult {
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState(1);
+  const [totalSteps] = useState(TOTAL_STEPS);
+  const [statusMessage, setStatusMessage] = useState(
+    "色味とフィルターを調整中…"
+  );
+
 
   /** FFmpegインスタンスを取得（未ロードなら初回のみロードを実行するシングルトン） */
   const getFFmpeg = useCallback(async (): Promise<FFmpeg> => {
@@ -109,6 +125,8 @@ export function useFFmpeg(): UseFFmpegResult {
       setError(null);
       setIsProcessing(true);
       setProgress(0);
+      setStep(1);
+      setStatusMessage("色味とフィルターを調整中…");
 
       let ffmpeg: FFmpeg | null = null;
 
@@ -121,6 +139,11 @@ export function useFFmpeg(): UseFFmpegResult {
         // Step 2-2: スライダー値をeqフィルタ文字列に変換
         const eqFilter = buildEqFilterString(sliderValues);
 
+        // 【Step 1/2】色味・フィルター調整フェーズ
+        setProgress(0);
+        setStep(1);
+        setStatusMessage("色味とフィルターを調整中…");
+
         // Step 2-3: 画質調整を適用した「順再生」動画を生成（音声は付けない: -an）
         await ffmpeg.exec([
           "-i",
@@ -130,6 +153,15 @@ export function useFFmpeg(): UseFFmpegResult {
           "-an",
           FORWARD_FILE_NAME,
         ]);
+
+        // 【Step 2/2】反転（逆再生）アニメ生成フェーズ
+        // 100%から0%にリセットされたタイミングで Step 2/2 に切り替える
+        setProgress(0);
+        setStep(2);
+        setStatusMessage("反転（逆再生）アニメを生成中…");
+
+        // UI描画を確定させるための僅かな待機
+        await wait(100);
 
         // Step 2-4: 順再生動画を元に「逆再生」動画を生成（reverseフィルタ、音声なし）
         await ffmpeg.exec([
@@ -141,6 +173,7 @@ export function useFFmpeg(): UseFFmpegResult {
           BACKWARD_FILE_NAME,
         ]);
 
+        // 【仕上げ】ループ結合・ファイル出力
         // Step 2-5: concat demuxer用のリストファイルを作成（順再生+逆再生を1セットとして指定回数分結合）
         const listLines: string[] = [];
         for (let i = 0; i < PINGPONG_REPEAT_COUNT; i++) {
@@ -153,6 +186,9 @@ export function useFFmpeg(): UseFFmpegResult {
           new TextEncoder().encode(listContent)
         );
 
+        setStatusMessage("なめらかループ動画に仕上げ中…");
+        setProgress(99);
+
         await ffmpeg.exec([
           "-f",
           "concat",
@@ -164,6 +200,12 @@ export function useFFmpeg(): UseFFmpegResult {
           "copy",
           OUTPUT_FILE_NAME,
         ]);
+
+        setProgress(100);
+        await wait(300);
+
+
+
 
         // Step 2-6: 出力ファイルを読み込み、ダウンロードさせる
         const data = await ffmpeg.readFile(OUTPUT_FILE_NAME);
@@ -200,5 +242,16 @@ export function useFFmpeg(): UseFFmpegResult {
     [getFFmpeg, cleanupFiles]
   );
 
-  return { isLoaded, isProcessing, progress, error, processAndDownload };
+  return {
+    isLoaded,
+    isProcessing,
+    progress,
+    error,
+    step,
+    totalSteps,
+    statusMessage,
+    processAndDownload,
+  };
 }
+
+

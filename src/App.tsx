@@ -20,8 +20,12 @@ function App() {
     isProcessing,
     progress,
     error: ffmpegError,
+    step,
+    totalSteps,
+    statusMessage,
     processAndDownload,
   } = useFFmpeg();
+
 
   const handleSelectFileClick = useCallback(() => {
     fileInputRef.current?.click();
@@ -110,7 +114,15 @@ function App() {
         </main>
       </div>
 
-      {isProcessing && <LoadingOverlay progress={progress} />}
+      {isProcessing && (
+        <LoadingOverlay
+          progress={progress}
+          step={step}
+          totalSteps={totalSteps}
+          statusMessage={statusMessage}
+        />
+      )}
+
     </div>
   );
 }
